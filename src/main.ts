@@ -2,15 +2,12 @@ import createSimModule from '@wasm';
 import GUI from 'lil-gui';
 import * as THREE from 'three';
 import WebGPU from 'three/addons/capabilities/WebGPU.js';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-import { 
-  MeshStandardNodeMaterial, 
-  StorageInstancedBufferAttribute, 
-  WebGPURenderer 
-} from 'three/webgpu';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {HDRLoader} from 'three/addons/loaders/HDRLoader.js';
 import * as TSL from 'three/tsl';
-import type { SimModule } from './sim.js';
+import {MeshStandardNodeMaterial, StorageInstancedBufferAttribute, WebGPURenderer} from 'three/webgpu';
+
+import type {SimModule} from './sim.js';
 
 // trying to move common functions(&others) out such as orbitcontrols wip
 
@@ -34,7 +31,7 @@ controls.mouseButtons = {
   LEFT: THREE.MOUSE.ROTATE,
   MIDDLE: THREE.MOUSE.DOLLY,
   RIGHT: THREE.MOUSE.ROTATE
-}
+};
 controls.touches = {
   ONE: THREE.TOUCH.ROTATE,
   TWO: THREE.TOUCH.ROTATE
@@ -378,7 +375,6 @@ const createComputeSim: SimFactory = async (scene, renderer, gui) => {
   };
 
   const onPointerUp = (e: PointerEvent) => {
-
     if (e.button !== 0) return;
     f32[pIdx.isdown] = 0
   };
@@ -413,17 +409,17 @@ const createComputeSim: SimFactory = async (scene, renderer, gui) => {
     const steps = u32[pIdx.subSteps];
     const encoder = device.createCommandEncoder();
     for (let i = 0; i < steps; i++) {
-        const readA = frame % 2 === 0;
-        const currentBindGroup = readA ? bindGroupA : bindGroupB;
-        
-        const pass = encoder.beginComputePass();
-        pass.setPipeline(computePipeline);
-        pass.setBindGroup(0, currentBindGroup);
-        pass.dispatchWorkgroups(workgroupCount);
-        pass.end();
+      const readA = frame % 2 === 0;
+      const currentBindGroup = readA ? bindGroupA : bindGroupB;
+
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(computePipeline);
+      pass.setBindGroup(0, currentBindGroup);
+      pass.dispatchWorkgroups(workgroupCount);
+      pass.end();
 
 
-        frame++;
+      frame++;
     }
 
     const lastReadA = (frame - 1) % 2 === 0;
@@ -539,7 +535,7 @@ const createWasmSim: SimFactory =
         const planeNormal = camera.position.clone().normalize();
         dragPlane.setFromNormalAndCoplanarPoint(planeNormal, hit.point);
       }
-    }else{
+    } else {
       controls.enabled = true;
     }
   }
@@ -586,13 +582,13 @@ const createWasmSim: SimFactory =
 
   const params = {
     timeScale: 1.0,
-    subSteps: 8,
-    gravity: 981,
+    subSteps: 16,
+    gravity: 400,
     metalness: 0.5,
     roughness: 0.5,
     mass: 1.0,
-    stiffness: 1200,
-    damping: 5.0,
+    stiffness: 500,
+    damping: 10.0,
     solver: 2,
     simDt: 0.016,
     useTicks: true,
@@ -805,7 +801,10 @@ renderer.setAnimationLoop(() => {
 });
 
 
-guiSwitch.add(global_params, 'mode', {'wasm (1k spheres)': 0, 'compute (40k points)': 1})
+guiSwitch
+    .add(
+        global_params, 'mode',
+        {'wasm (1k spheres)': 0, 'compute (40k points)': 1})
     .name('simulator')
     .onChange((v: number) => {
       switchSim(v > 0.5 ? createComputeSim : createWasmSim);
