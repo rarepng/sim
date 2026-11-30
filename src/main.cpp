@@ -95,17 +95,17 @@ public:
 	}
 
 	void update(float frame_dt) {
-    if(!use_ticks){
-		int ticks = static_cast<int>(frame_dt / sim_dt);
-		ticks = std::max(1, ticks);
+		if(!use_ticks) {
+			int ticks = static_cast<int>(frame_dt / sim_dt);
+			ticks = std::max(1, ticks);
 
-		for (int i = 0; i < ticks; ++i) {
+			for (int i = 0; i < ticks; ++i) {
+				step(sim_dt);
+			}
+
+		} else {
 			step(sim_dt);
 		}
-      
-    }else{
-      step(sim_dt);
-    }
 	}
 	void step(float dt) {
 		dt = std::min(dt, 0.05f);
@@ -204,7 +204,7 @@ public:
 				bool is_anchor = (y == 0 && (x == 0 || x == w - 1));
 
 				Particle p;
-				p.pos = {sx + x * sep, sy - y * sep, sz};
+				p.pos = {sx + x * sep, sy - y * sep, sz + y * 0.5f};
 				p.old_pos = p.pos;
 				p.acc = {0, 0, 0};
 				p.vel = {0, 0, 0};
@@ -511,6 +511,7 @@ private:
 	}
 
 	void integrate_explicit_euler(float dt) {
+		const float drag = std::pow(global_damping, dt * 60.0f);
 		#pragma omp parallel for
 		for (auto &p : particles) {
 			if (p.is_pinned > 0.5f)
@@ -518,9 +519,9 @@ private:
 
 			p.pos = p.pos + p.vel * dt;
 			p.vel = p.vel + p.acc * dt;
-			p.vel = p.vel * global_damping;
+			p.vel = p.vel * drag;
 
-			p.old_pos = p.pos;
+			p.old_pos = p.pos - p.vel * dt;
 			p.acc = {0, 0, 0};
 		}
 	}
@@ -561,9 +562,14 @@ private:
 	void solve_constraints() {
 		#pragma omp parallel for
 		for (auto &p : particles) {
-			if (p.pos.y > 900) {
-				p.pos.y = 900;
-				p.old_pos.y = 900;
+			if (p.pos.y > 900.0f) {
+				p.pos.y = 900.0f;
+				p.old_pos.y = 900.0f;
+				if (p.vel.y > 0.0f) {
+					p.vel.y = 0.0f;
+					p.vel.x *= 0.9f;
+					p.vel.z *= 0.9f;
+				}
 			}
 		}
 	}
