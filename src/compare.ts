@@ -1,7 +1,3 @@
-
-
-
-
 import type GUI from 'lil-gui';
 import * as THREE from 'three';
 import type {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -39,13 +35,18 @@ export interface ClothSim {
 export type Hit<C> = {
   cloth: C; ray: THREE.Ray
 };
-
+export type EngineUI<C> = {
+  gui: GUI; sim: GUI; all: () => C[]; rebuild: () => void;
+};
 
 export interface Engine<C extends ClothSim> {
   readonly physics: ParamSpec[];
   readonly physicsDefaults: Physics;
   readonly styles: Record<string, Style>;
   readonly defaultStyle: Style;
+  readonly defaultSolver: number;
+  readonly maxStepsPerFrame: number;
+  readonly breakPhysics?: Physics;
   readonly hasSize: boolean;
   readonly hint: string;
   createCloth(solver: number, phys: Physics, clock: Clock): C;
@@ -59,7 +60,8 @@ export interface Engine<C extends ClothSim> {
 
   pointerMove(hits: Hit<C>[], all: C[]): void;
   pointerUp(all: C[]): void;
-  addControls?(folder: GUI): void;
+  addControls?(ui: EngineUI<C>): void;
+  onReset?(): void;
   dispose(): void;
 }
 
@@ -81,7 +83,12 @@ export const SOLVERS: Record<string, number> = {
 };
 export const solverName = (v: number) =>
     Object.keys(SOLVERS).find((k) => SOLVERS[k] === v) ?? `solver ${v}`;
-const DEFAULT_SOLVERS = [0, 2, 5, 6];
+export const clothGrid = (count: number, aspect: number, max: number) => {
+  const n = Math.min(Math.max(count, 4), max);
+  const w = Math.max(2, Math.round(Math.sqrt(n * aspect)));
+  const h = Math.max(2, Math.min(Math.round(n / w), Math.floor(max / w)));
+  return {w, h};
+};
 const ADD_ORDER = [2, 5, 6, 0, 1, 7, 3, 4];
 
 
@@ -138,7 +145,8 @@ export const createCompareFactory = <C extends ClothSim>(
   const saved = {
     background: scene.background,
     autoClear: renderer.autoClear,
-    clearColor: renderer.getClearColor(new THREE.Color()),
+    clearColor: renderer.getClearColor(
+        new THREE.Color() as Parameters<WebGPURenderer['getClearColor']>[0]),
     clearAlpha: renderer.getClearAlpha()
   };
   renderer.setClearColor(
@@ -163,6 +171,8 @@ export const createCompareFactory = <C extends ClothSim>(
   let lastW = 0;
   let lastH = 0;
   let labelTimer = 0;
+  let wasMoving = false;
+  let lastVis: Entry<C>[] = [];
 
   gui.domElement.style.maxHeight = 'calc(100vh - 16px)';
   gui.domElement.style.overflowY = 'auto';
@@ -243,10 +253,13 @@ export const createCompareFactory = <C extends ClothSim>(
         .name('Style')
         .onChange(() => applyLook(e));
     folder.addColor(look, 'color').name('Color').onChange(() => applyLook(e));
-    folder.add(look, 'opacity', 0.05, 1)
+    folder.add(look, 'opacity', 0, 1)
         .name('Opacity')
         .onChange(() => applyLook(e));
-    if (engine.hasSize) folder.add(look, 'size', 0.1, 2).name('Sphere size');
+    if (engine.hasSize)
+      folder.add(look, 'size', 0.01, 4)
+          .name('Sphere size')
+          .onChange(() => applyLook(e));
     folder.add(look, 'visible').name('Visible');
     folder.add(look, 'solo').name('Solo').onChange((on: boolean) => {
       if (!on) return;
@@ -256,8 +269,7 @@ export const createCompareFactory = <C extends ClothSim>(
         o.folder.controllersRecursive().forEach((ct) => ct.updateDisplay());
       }
     });
-    folder.add({fork: () => addCloth({from: e})}, 'fork')
-        .name('Fork (continue from here)');
+    folder.add({fork: () => addCloth({from: e})}, 'fork').name('Fork');
 
     folder.add({remove: () => setTimeout(() => removeCloth(e))}, 'remove')
         .name('Remove');
@@ -280,7 +292,7 @@ export const createCompareFactory = <C extends ClothSim>(
     };
     entries.push(e);
     applyLook(e);
-    folder.close();
+    if (entries.length > 1) folder.close();
     physFolder.close();
     physFolder.show(!view.link);
     refreshOrder();
@@ -307,6 +319,7 @@ export const createCompareFactory = <C extends ClothSim>(
 
   const resetAll = () => {
     endDrag();
+    engine.onReset?.();
     for (const e of entries) e.sim.reset(e.phys, e.look.solver);
     accumulator = 0;
   };
@@ -333,9 +346,9 @@ export const createCompareFactory = <C extends ClothSim>(
   fCompare.add({reset: resetAll}, 'reset').name('Reset all (same start)');
   fCompare.add(view, 'link').name('Link physics').onChange(applyLink);
   fCompare.add(view, 'hint').name('Interact').disable();
-  engine.addControls?.(fCompare);
-  fCompare.add(view, 'physics').name('Physics cost').listen().disable();
-  fCompare.add(view, 'frame').name('Frame time').listen().disable();
+  const physicsCtrl =
+      fCompare.add(view, 'physics').name('Physics cost').disable();
+  const frameCtrl = fCompare.add(view, 'frame').name('Frame time').disable();
 
   const fSim = gui.addFolder('Simulation (all cloths)');
   fSim.add(clock, 'timeScale', 0.1, 2.0).name('Time Scale');
@@ -349,6 +362,14 @@ export const createCompareFactory = <C extends ClothSim>(
             explode: () => {
               clock.simDt = 0.05;
               simDtCtrl.updateDisplay();
+              const b = engine.breakPhysics;
+              if (!b) return;
+              Object.assign(shared, b);
+              for (const e of entries) {
+                Object.assign(e.phys, b);
+                e.sim.applyPhysics(e.phys);
+              }
+              gui.controllersRecursive().forEach((ct) => ct.updateDisplay());
             }
           },
           'explode')
@@ -363,9 +384,8 @@ export const createCompareFactory = <C extends ClothSim>(
     }
   });
 
-  for (const s of DEFAULT_SOLVERS) addCloth({solver: s});
-
-
+  engine.addControls?.({gui, sim: fSim, all: sims, rebuild: resetAll});
+  addCloth({solver: engine.defaultSolver});
 
   const update = (dt: number) => {
     lastDt = dt;
@@ -374,12 +394,14 @@ export const createCompareFactory = <C extends ClothSim>(
     let steps = 0;
     let stepDt = clock.simDt;
     if (!clock.useTicks) {
+      const maxSteps =
+          entries.length === 1 ? engine.maxStepsPerFrame : MAX_STEPS_PER_FRAME;
       accumulator += Math.min(dt, 0.1) * clock.timeScale;
-      while (accumulator >= clock.simDt && steps < MAX_STEPS_PER_FRAME) {
+      while (accumulator >= clock.simDt && steps < maxSteps) {
         accumulator -= clock.simDt;
         steps++;
       }
-      if (steps === MAX_STEPS_PER_FRAME) accumulator %= clock.simDt;
+      if (steps === maxSteps) accumulator %= clock.simDt;
     } else {
       steps = 1;
       stepDt = Math.min(clock.simDt * clock.timeScale, 0.1);
@@ -462,16 +484,17 @@ export const createCompareFactory = <C extends ClothSim>(
     lastH = H;
     const moving = animateRects(vis, resized);
 
-    renderer.setScissorTest(false);
-    renderer.setViewport(0, 0, W, H);
-    renderer.clear();
-
-    if (view.layout === 'overlay' && !moving) {
+    if (!moving && (vis.length <= 1 || view.layout === 'overlay')) {
       for (const e of entries) e.sim.root.visible = vis.includes(e);
       camera.aspect = W / H;
       camera.updateProjectionMatrix();
+      renderer.autoClear = true;
       renderer.render(scene, camera);
     } else {
+      renderer.autoClear = false;
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, W, H);
+      renderer.clear();
       renderer.setScissorTest(true);
       for (const e of vis) {
         const x0 = Math.round(e.rect.x);
@@ -489,10 +512,14 @@ export const createCompareFactory = <C extends ClothSim>(
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, W, H);
     }
-    updateLabels(vis, H);
+    const visChanged =
+        vis.length !== lastVis.length || vis.some((e, i) => e !== lastVis[i]);
+    updateLabels(vis, H, moving || wasMoving || resized || visChanged);
+    wasMoving = moving;
+    lastVis = vis;
   };
 
-  const updateLabels = (vis: Entry<C>[], H: number) => {
+  const placeLabels = (vis: Entry<C>[], H: number) => {
     const box = dom.getBoundingClientRect();
     const legend = view.layout === 'overlay' && vis.length > 1;
     const framed = !legend && vis.length > 1;
@@ -520,7 +547,9 @@ export const createCompareFactory = <C extends ClothSim>(
       e.label.style.display = 'none';
       e.frame.style.display = 'none';
     }
-
+  };
+  const updateLabels = (vis: Entry<C>[], H: number, relayout: boolean) => {
+    if (relayout) placeLabels(vis, H);
     labelTimer -= lastDt;
     if (labelTimer > 0) return;
     labelTimer = 0.25;
@@ -531,6 +560,8 @@ export const createCompareFactory = <C extends ClothSim>(
     }
     view.physics = engine.totalCostText(sims());
     view.frame = `${frameMs.toFixed(1)} ms`;
+    physicsCtrl.updateDisplay();
+    frameCtrl.updateDisplay();
   };
 
 

@@ -1,48 +1,54 @@
-
-
-import type GUI from 'lil-gui';
 import * as THREE from 'three';
-
-import {type ClothSim, type Engine, type Hit, type Look, type Physics, setOpacity, type Style} from './compare.js';
+import {type ClothSim, clothGrid, type Engine, type Hit, type Look, type Physics, setOpacity, type Style} from './compare.js';
 import {pickParticle} from './pick.js';
 import type {SimModule} from './sim.js';
+import {addSwirlControls, Swirl} from './swirl.js';
 
 type World = InstanceType<SimModule['PhysicsWorld']>;
 
-
-const GRID_W = 40;
-const GRID_H = 30;
 const SPACING = 20;
-const ORIGIN = {
-  x: -400,
-  y: 200,
-  z: 0
-};
-const N = GRID_W * GRID_H;
+const ORIGIN_Y = 200;
+const MAX_SPHERES = 1_000_000;
 const P_STRIDE = 16;
 const P_PINNED = 13;
 const SPHERE_RADIUS = 25;
-const PINNED_COLOR = new THREE.Color('#ffffff');
 
+type Grid = {
+  w: number; h: number; n: number; wire: number[]; surface: number[];
+};
 
-const WIRE_INDEX: number[] = [];
-const SURFACE_INDEX: number[] = [];
-for (let y = 0; y < GRID_H; y++) {
-  for (let x = 0; x < GRID_W; x++) {
-    const i = y * GRID_W + x;
-    if (x < GRID_W - 1) WIRE_INDEX.push(i, i + 1);
-    if (y < GRID_H - 1) WIRE_INDEX.push(i, i + GRID_W);
-    if (x < GRID_W - 1 && y < GRID_H - 1)
-      SURFACE_INDEX.push(
-          i, i + GRID_W, i + 1, i + 1, i + GRID_W, i + GRID_W + 1);
+const makeGrid = (count: number, prev?: Grid): Grid => {
+  const {w, h} = clothGrid(count, 4 / 3, MAX_SPHERES);
+  if (prev && prev.w === w && prev.h === h) return prev;
+  const wire: number[] = [];
+  const surface: number[] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (x < w - 1) wire.push(i, i + 1);
+      if (y < h - 1) wire.push(i, i + w);
+      if (x < w - 1 && y < h - 1)
+        surface.push(i, i + w, i + 1, i + 1, i + w, i + w + 1);
+    }
   }
-}
+  return {w, h, n: w * h, wire, surface};
+};
 
-const makeGeometry = (index: number[]) => {
+type Shared = {
+  grid: Grid;
+  spheres: number;
+  pinnedColor: string;
+  pinned: THREE.Color;
+  metalness: number;
+  roughness: number;
+  emission: number;
+};
+
+const makeGeometry = (index: number[], n: number) => {
   const g = new THREE.BufferGeometry();
   g.setAttribute(
       'position',
-      new THREE.BufferAttribute(new Float32Array(N * 3), 3)
+      new THREE.BufferAttribute(new Float32Array(n * 3), 3)
           .setUsage(THREE.DynamicDrawUsage));
   g.setIndex(index);
   return g;
@@ -51,10 +57,10 @@ const makeGeometry = (index: number[]) => {
 class WasmCloth implements ClothSim {
   readonly root = new THREE.Group();
   readonly world: World;
-  readonly spheres:
+  grid: Grid;
+  private spheres:
       THREE.InstancedMesh<THREE.SphereGeometry, THREE.MeshStandardMaterial>;
-  private readonly colors =
-      new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3);
+  private colors: THREE.InstancedBufferAttribute;
   private readonly wire:
       THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   private readonly surface:
@@ -68,21 +74,22 @@ class WasmCloth implements ClothSim {
   costMs = 0;
 
   constructor(
-      wasm: SimModule, sphereGeo: THREE.SphereGeometry, solver: number,
-      phys: Physics, markerGeo: THREE.SphereGeometry,
-      markerMat: THREE.Material) {
+      wasm: SimModule, private readonly shared: Shared,
+      sphereGeo: THREE.SphereGeometry, solver: number, phys: Physics,
+      markerGeo: THREE.SphereGeometry, markerMat: THREE.Material) {
+    this.grid = shared.grid;
+    const {n} = this.grid;
     this.world = new wasm.PhysicsWorld();
-    this.world.createCloth(
-        ORIGIN.x, ORIGIN.y, ORIGIN.z, GRID_W, GRID_H, SPACING, phys.stiffness,
-        phys.damping);
+    this.buildWorld(phys);
+    this.colors =
+        new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
     this.spheres = new THREE.InstancedMesh(
-        sphereGeo,
-        new THREE.MeshStandardMaterial({roughness: 0.45, metalness: 0.1}), N);
+        sphereGeo, new THREE.MeshStandardMaterial({emissive: 0xff77aa}), n);
     this.spheres.instanceColor = this.colors;
     this.wire = new THREE.LineSegments(
-        makeGeometry(WIRE_INDEX), new THREE.LineBasicMaterial());
+        makeGeometry(this.grid.wire, n), new THREE.LineBasicMaterial());
     this.surface = new THREE.Mesh(
-        makeGeometry(SURFACE_INDEX), new THREE.MeshStandardMaterial({
+        makeGeometry(this.grid.surface, n), new THREE.MeshStandardMaterial({
           roughness: 0.7,
           metalness: 0.0,
           side: THREE.DoubleSide,
@@ -94,6 +101,7 @@ class WasmCloth implements ClothSim {
       o.frustumCulled = false;
       this.root.add(o);
     }
+    this.applyMaterial();
     this.applyPhysics(phys);
     this.world.setSolver(solver);
   }
@@ -110,6 +118,13 @@ class WasmCloth implements ClothSim {
     w.setDamping(p.airResistance);
     w.setMass(p.mass);
     w.setSpringParams(p.stiffness, p.damping);
+  }
+
+  applyMaterial() {
+    const m = this.spheres.material;
+    m.metalness = this.shared.metalness;
+    m.roughness = this.shared.roughness;
+    m.emissiveIntensity = this.shared.emission;
   }
 
   applyLook(look: Look) {
@@ -133,11 +148,37 @@ class WasmCloth implements ClothSim {
   }
 
   reset(phys: Physics, solver: number) {
-    this.world.createCloth(
-        ORIGIN.x, ORIGIN.y, ORIGIN.z, GRID_W, GRID_H, SPACING, phys.stiffness,
-        phys.damping);
+    if (this.grid !== this.shared.grid) this.resize();
+    this.buildWorld(phys);
     this.applyPhysics(phys);
     this.world.setSolver(solver);
+  }
+
+  private buildWorld(phys: Physics) {
+    const {w, h} = this.grid;
+    this.world.createCloth(
+        -w * SPACING / 2, ORIGIN_Y, 0, w, h, SPACING, phys.stiffness,
+        phys.damping);
+  }
+
+  private resize() {
+    const g = (this.grid = this.shared.grid);
+    const old = this.spheres;
+    this.colors =
+        new THREE.InstancedBufferAttribute(new Float32Array(g.n * 3), 3);
+    this.spheres = new THREE.InstancedMesh(old.geometry, old.material, g.n);
+    this.spheres.instanceColor = this.colors;
+    this.spheres.frustumCulled = false;
+    this.spheres.visible = old.visible;
+    this.spheres.renderOrder = old.renderOrder;
+    this.root.remove(old);
+    this.root.add(this.spheres);
+    old.dispose();
+    this.wire.geometry.dispose();
+    this.wire.geometry = makeGeometry(g.wire, g.n);
+    this.surface.geometry.dispose();
+    this.surface.geometry = makeGeometry(g.surface, g.n);
+    this.markedIdx = -1;
   }
 
   copyStateFrom(other: WasmCloth) {
@@ -147,7 +188,6 @@ class WasmCloth implements ClothSim {
   costText() {
     return `${this.costMs.toFixed(2)} ms`;
   }
-
 
   drawnRadius() {
     return this.style === 'spheres' ? SPHERE_RADIUS * this.size : 0;
@@ -162,13 +202,13 @@ class WasmCloth implements ClothSim {
     return this.isExploded;
   }
 
-
   sync(heap: Float32Array, pickRadius: number, showPickArea: boolean) {
     this.marker.visible = showPickArea && this.markedIdx >= 0;
     if (this.marker.visible) {
       this.marker.position.copy(this.center(heap, this.markedIdx));
       this.marker.scale.setScalar(pickRadius);
     }
+    const n = this.grid.n;
     const base = this.world.getPPtr() >>> 2;
     let sum = 0;
     if (this.style === 'spheres') {
@@ -176,7 +216,8 @@ class WasmCloth implements ClothSim {
       const col = this.colors.array as Float32Array;
       const s = this.size;
       const {r, g, b} = this.rgb;
-      for (let i = 0; i < N; i++) {
+      const {r: pr, g: pg, b: pb} = this.shared.pinned;
+      for (let i = 0; i < n; i++) {
         const k = base + i * P_STRIDE;
         const x = heap[k], y = heap[k + 1], z = heap[k + 2];
         sum += x + y + z;
@@ -189,9 +230,9 @@ class WasmCloth implements ClothSim {
         m[o + 14] = z;
         const o3 = i * 3;
         const pinned = heap[k + P_PINNED] > 0.5;
-        col[o3] = pinned ? PINNED_COLOR.r : r;
-        col[o3 + 1] = pinned ? PINNED_COLOR.g : g;
-        col[o3 + 2] = pinned ? PINNED_COLOR.b : b;
+        col[o3] = pinned ? pr : r;
+        col[o3 + 1] = pinned ? pg : g;
+        col[o3 + 2] = pinned ? pb : b;
       }
       this.spheres.instanceMatrix.needsUpdate = true;
       this.colors.needsUpdate = true;
@@ -200,7 +241,7 @@ class WasmCloth implements ClothSim {
                                                this.surface.geometry;
       const attr = geo.getAttribute('position') as THREE.BufferAttribute;
       const pos = attr.array as Float32Array;
-      for (let i = 0; i < N; i++) {
+      for (let i = 0; i < n; i++) {
         const k = base + i * P_STRIDE;
         const x = heap[k], y = heap[k + 1], z = heap[k + 2];
         sum += x + y + z;
@@ -233,16 +274,23 @@ export const createWasmEngine = async(
   const markerMat = new THREE.MeshBasicMaterial(
       {color: 0xffffff, transparent: true, opacity: 0.15, depthWrite: false});
   const picking = {pickRadius: 30, showPickArea: true};
+  const grid = makeGrid(1200);
+  const pinnedColor = '#ffffff';
+  const shared: Shared = {
+    grid,
+    spheres: grid.n,
+    pinnedColor,
+    pinned: new THREE.Color(pinnedColor),
+    metalness: 0.1,
+    roughness: 0.45,
+    emission: 0
+  };
+  const swirl = new Swirl(100);
   let totalMs = 0;
-
-
   let drag: {idx: number; wasAnchor: boolean; cloth: WasmCloth}|null = null;
   const dragPlane = new THREE.Plane();
   const hitPoint = new THREE.Vector3();
   const grabOffset = new THREE.Vector3();
-
-
-
   const pickAcross = (hits: Hit<WasmCloth>[]) => {
     let best: {
       idx: number; distance: number; depth: number; cloth: WasmCloth;
@@ -250,8 +298,8 @@ export const createWasmEngine = async(
     }|null = null;
     for (const {cloth, ray} of hits) {
       const h = pickParticle(
-          wasm.HEAPF32, cloth.world.getPPtr() >>> 2, N, P_STRIDE, ray,
-          picking.pickRadius, cloth.drawnRadius());
+          wasm.HEAPF32, cloth.world.getPPtr() >>> 2, cloth.grid.n, P_STRIDE,
+          ray, picking.pickRadius, cloth.drawnRadius());
       if (h &&
           (!best || h.distance < best.distance ||
            (h.distance === best.distance && h.depth < best.depth)))
@@ -259,11 +307,24 @@ export const createWasmEngine = async(
     }
     return best;
   };
-
   const mark = (all: WasmCloth[], cloth: WasmCloth|null, idx: number) => {
     for (const c of all) c.markedIdx = c === cloth ? idx : -1;
   };
-
+  const moveSwirledPins = (cloths: WasmCloth[], dt: number) => {
+    swirl.advance(dt);
+    const ref = cloths[0];
+    const {w, n} = ref.grid;
+    const heap = wasm.HEAPF32;
+    const base = ref.world.getPPtr() >>> 2;
+    for (let i = 0; i < n; i++) {
+      const k = base + i * P_STRIDE;
+      if (heap[k + P_PINNED] < 0.5 || i === drag?.idx) continue;
+      const p = swirl.place(
+          i, heap[k], heap[k + 1], heap[k + 2], (i % w) / (w - 1));
+      for (const c of cloths) c.world.setParticlePos(i, p.x, p.y, p.z);
+    }
+    swirl.prune();
+  };
   const engine: Engine<WasmCloth> = {
     physics: [
       {key: 'subSteps', name: 'Sub-Steps', min: 1, max: 20, step: 1},
@@ -283,18 +344,47 @@ export const createWasmEngine = async(
     },
     styles: {Spheres: 'spheres', Wireframe: 'wireframe', Surface: 'surface'},
     defaultStyle: 'spheres',
+    defaultSolver: 2,
+    maxStepsPerFrame: 8,
     hasSize: true,
     hint: 'drag · ctrl+click pins',
-
-    addControls(folder: GUI) {
-      folder.add(picking, 'pickRadius', 1, 150).name('Pick radius');
-      folder.add(picking, 'showPickArea').name('Show pick area');
+    addControls(ui) {
+      const spheresCtrl =
+          ui.sim.add(shared, 'spheres', 100, 10000, 1)
+              .name('Spheres')
+              .onFinishChange((v: number) => {
+                shared.grid = makeGrid(v, shared.grid);
+                shared.spheres = shared.grid.n;
+                spheresCtrl.updateDisplay();
+                ui.rebuild();
+              });
+      addSwirlControls(ui.gui, swirl, 400);
+      const fRender = ui.gui.addFolder('Rendering');
+      const applyMaterial = () => {
+        for (const c of ui.all()) c.applyMaterial();
+      };
+      fRender.add(shared, 'metalness', 0, 1)
+          .name('Metalness')
+          .onChange(applyMaterial);
+      fRender.add(shared, 'roughness', 0, 1)
+          .name('Roughness')
+          .onChange(applyMaterial);
+      fRender.add(shared, 'emission', 0, 5)
+          .name('Glow Strength')
+          .onChange(applyMaterial);
+      fRender.addColor(shared, 'pinnedColor')
+          .name('Pinned Color')
+          .onChange((v: string) => shared.pinned.set(v));
+      const fPick = ui.gui.addFolder('Picking');
+      fPick.add(picking, 'pickRadius', 1, 150).name('Pick radius');
+      fPick.add(picking, 'showPickArea').name('Show pick area');
     },
-
-    createCloth: (solver, phys) =>
-        new WasmCloth(wasm, sphereGeo, solver, phys, markerGeo, markerMat),
-
+    onReset: () => swirl.clear(),
+    createCloth: (solver, phys) => new WasmCloth(
+        wasm, shared, sphereGeo, solver, phys, markerGeo, markerMat),
     stepAll(cloths, steps, stepDt) {
+      if (steps > 0 && swirl.active && cloths.length > 0)
+        moveSwirledPins(cloths, steps * stepDt);
       let total = 0;
       for (const c of cloths) {
         const t0 = performance.now();
@@ -308,9 +398,7 @@ export const createWasmEngine = async(
       for (const c of cloths)
         c.sync(heap, picking.pickRadius, picking.showPickArea);
     },
-
     totalCostText: () => `${totalMs.toFixed(2)} ms / frame (CPU)`,
-
     pointerDown(e: PointerEvent, hits: Hit<WasmCloth>[], all: WasmCloth[]) {
       if (e.button !== 0 && !e.ctrlKey) return null;
       const hit = pickAcross(hits);
@@ -319,8 +407,6 @@ export const createWasmEngine = async(
       const wasAnchor = e.ctrlKey ? !pinnedNow : pinnedNow;
       for (const c of all)
         c.world.setPinned(hit.idx, e.ctrlKey ? wasAnchor : true);
-
-
       const center = hit.cloth.center(wasm.HEAPF32, hit.idx);
       dragPlane.setFromNormalAndCoplanarPoint(
           camera.getWorldDirection(new THREE.Vector3()), center);
@@ -332,7 +418,6 @@ export const createWasmEngine = async(
       mark(all, hit.cloth, hit.idx);
       return hit.cloth;
     },
-
     pointerMove(hits, all) {
       if (!drag) {
         const h = picking.showPickArea ? pickAcross(hits) : null;
@@ -344,13 +429,11 @@ export const createWasmEngine = async(
       const p = hitPoint.add(grabOffset);
       for (const c of all) c.world.setParticlePos(drag.idx, p.x, p.y, p.z);
     },
-
     pointerUp(all) {
       if (!drag) return;
       for (const c of all) c.world.setPinned(drag.idx, drag.wasAnchor);
       drag = null;
     },
-
     dispose() {
       sphereGeo.dispose();
       markerGeo.dispose();

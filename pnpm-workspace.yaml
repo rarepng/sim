@@ -1,2 +1,4 @@
-onlyBuiltDependencies:
-  - esbuild
+allowBuilds:
+  electron-winstaller: true
+  emscripten: true
+  esbuild: true

@@ -124,7 +124,8 @@ class PhysicsWorld {
 	float sim_dt = 1.0f / 60.0f;
 	bool use_ticks = false;
 
-	float floor_y = -900.0f;
+	// no more floor
+	// float floor_y = -900.0f;
 
 public:
 	PhysicsWorld() {
@@ -193,7 +194,7 @@ public:
 			if (current_solver == SOLVER_VELOCITY_VERLET) {
 				integrate_velocity_verlet_pass1(sub_dt);
 
-				solve_constraints(sub_dt);
+				// solve_constraints(sub_dt);
 
 				apply_forces();
 				solve_springs();
@@ -234,7 +235,7 @@ public:
 				break;
 			}
 
-			solve_constraints(sub_dt);
+			// solve_constraints(sub_dt);
 		}
 	}
 
@@ -282,7 +283,7 @@ public:
 				bool is_anchor = (y == 0 && (x == 0 || x == w - 1));
 
 				Particle p;
-				p.pos = {sx + x * sep, sy - y * sep, sz + y * 0.5f};
+				p.pos = {sx + x * sep, sy + y * sep, sz + y * 0.5f};
 				p.old_pos = p.pos;
 				p.acc = {0, 0, 0};
 				p.vel = {0, 0, 0};
@@ -740,19 +741,19 @@ private:
 		}
 	}
 
-	void solve_constraints(float dt) {
-		for (auto &p : particles) {
-			if (p.pos.y < floor_y) {
-				p.pos.y = floor_y;
-				if (p.vel.y < 0.0f) {
-					p.vel.y = 0.0f;
-					p.vel.x *= 0.9f;
-					p.vel.z *= 0.9f;
-				}
-				p.old_pos = p.pos - p.vel * dt;
-			}
-		}
-	}
+	// void solve_constraints(float dt) {
+	// 	for (auto &p : particles) {
+	// 		if (p.pos.y < floor_y) {
+	// 			p.pos.y = floor_y;
+	// 			if (p.vel.y < 0.0f) {
+	// 				p.vel.y = 0.0f;
+	// 				p.vel.x *= 0.9f;
+	// 				p.vel.z *= 0.9f;
+	// 			}
+	// 			p.old_pos = p.pos - p.vel * dt;
+	// 		}
+	// 	}
+	// }
 };
 
 EMSCRIPTEN_BINDINGS(my_module) {

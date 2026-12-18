@@ -49,7 +49,7 @@ if(EMSCRIPTEN)
         -sUSE_PTHREADS=1
         "-sEXPORTED_RUNTIME_METHODS=[\"HEAPF32\",\"HEAP32\"]"
         -sEXPORT_NAME="createSimModule"
-        # --emit-tsd sim.auto.d.ts
+        "SHELL:--emit-tsd ${CMAKE_SOURCE_DIR}/src/sim.auto.d.ts"
     )
     target_compile_options(sim PRIVATE -O3)
 else()
