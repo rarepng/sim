@@ -27,21 +27,26 @@ jobs:
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: latest
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install frontend dependencies
+        run: npm ci
       - name: Build WASM
         run: |
+          export PATH="$PWD/node_modules/.bin:$PATH"
           emcmake cmake -S . -G Ninja --preset rel
           cmake --build --preset build_rel --parallel
       - name: Build frontend
         run: |
-          npm install
-          VITE_BASE_PATH=/sim/ npm run build
-          mv ./dist/main.html ./dist/index.html
+          VITE_BASE_PATH=/sim/ npm run build -- --outDir dist-web
+          mv ./dist-web/main.html ./dist-web/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: dist-web
       - name: Build desktop frontend
         if: github.ref_type == 'tag'
-        run: npm run build -- --outDir ../dist-desktop
+        run: npm run build -- --outDir dist-desktop
       - uses: actions/upload-artifact@v4
         if: github.ref_type == 'tag'
         with:
