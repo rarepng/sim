@@ -1,21 +1,17 @@
 name: Build and Deploy Pages
-
 on:
   push:
     branches: [ master ]
-
+    tags: [ 'v*' ]
 permissions:
   contents: read
   pages: write
   id-token: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
       - name: slang
         run: |
           TAG=$(curl -sL https://api.github.com/repos/shader-slang/slang/releases/latest | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
@@ -24,34 +20,35 @@ jobs:
           mkdir -p slang
           tar -xzf slang.tar.gz -C slang
           echo "PATH=$PWD/slang/bin:$PATH" >> $GITHUB_ENV
-
       - name: Install CMake 4
         uses: jwlawson/actions-setup-cmake@v2
         with:
           cmake-version: '4.0.0'
-
-
       - uses: mymindstorm/setup-emsdk@v14
         with:
           version: latest
-
       - name: Build WASM
         run: |
           emcmake cmake -S . -G Ninja --preset rel
           cmake --build --preset build_rel --parallel
-
       - name: Build frontend
         run: |
           npm install
           VITE_BASE_PATH=/sim/ npm run build
           mv ./dist/main.html ./dist/index.html
-          
-
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
-
+      - name: Build desktop frontend
+        if: github.ref_type == 'tag'
+        run: npm run build -- --outDir ../dist-desktop
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: desktop-dist
+          path: dist-desktop
   deploy:
+    if: github.ref_type == 'branch'
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -60,3 +57,47 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           folder: ./dist
+
+  package:
+    if: github.ref_type == 'tag'
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-dist
+          path: dist
+      - run: npm install
+      - name: Package (tag v0.1.0 -> app version 0.1.0)
+        shell: bash
+        run: npx electron-builder --publish never -c.extraMetadata.version=${GITHUB_REF_NAME#v}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.os }}
+          path: |
+            release/*.exe
+            release/*.AppImage
+            release/*.dmg
+  release:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: app-*
+          path: artifacts
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {defineConfig} from 'vite';
-import { slangwebgpu } from './vite.slang.plugin';
+import { slangplugin } from '@postred/viteslang';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,5 +30,5 @@ export default defineConfig(({ mode }) => {
               __dirname, isProd ? './build/rel/sim.js' : './build/dbg/sim.js')
         }
       },
-      plugins: [slangwebgpu(),tailwindcss()]
+      plugins: [slangplugin(),tailwindcss()]
 }});

@@ -2,7 +2,6 @@ build
 build_static
 build_corrupted
 cmake_more_cache
-resources
 vsbuild
 gbuild
 .vs
@@ -17,4 +16,5 @@ dist
 *.swp
 out
 node_modules
+release
 
