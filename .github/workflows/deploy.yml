@@ -39,7 +39,7 @@ jobs:
           cmake --build --preset build_rel --parallel
       - name: Build frontend
         run: |
-          VITE_BASE_PATH=/sim/ npm run build -- --outDir dist-web
+          VITE_BASE_PATH=/sim/ npm run build -- --outDir ../dist-web
           mv ./dist-web/main.html ./dist-web/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
