@@ -46,12 +46,13 @@ jobs:
           path: dist-web
       - name: Build desktop frontend
         if: github.ref_type == 'tag'
-        run: npm run build -- --outDir dist-desktop
+        run: npm run build -- --outDir ../dist-desktop
       - uses: actions/upload-artifact@v4
         if: github.ref_type == 'tag'
         with:
           name: desktop-dist
           path: dist-desktop
+          if-no-files-found: error
   deploy:
     if: github.ref_type == 'branch'
     needs: build
