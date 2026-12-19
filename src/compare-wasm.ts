@@ -274,7 +274,7 @@ export const createWasmEngine = async(
   const markerMat = new THREE.MeshBasicMaterial(
       {color: 0xffffff, transparent: true, opacity: 0.15, depthWrite: false});
   const picking = {pickRadius: 30, showPickArea: true};
-  const grid = makeGrid(1200);
+  const grid = makeGrid(600);
   const pinnedColor = '#ffffff';
   const shared: Shared = {
     grid,

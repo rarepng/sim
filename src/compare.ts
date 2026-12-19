@@ -218,7 +218,7 @@ export const createCompareFactory = <C extends ClothSim>(
       style: from?.look.style ?? engine.defaultStyle,
       color: nextColor(),
       opacity: from?.look.opacity ?? 1,
-      size: from?.look.size ?? 0.5,
+      size: from?.look.size ?? 0.4,
       visible: true,
       solo: false
     };
@@ -373,7 +373,7 @@ export const createCompareFactory = <C extends ClothSim>(
             }
           },
           'explode')
-      .name('Break Physics (0.05 dt)');
+      .name('set (0.5 dt)');
 
   const fShared = gui.addFolder('Physics (all cloths)');
   addPhysicsControls(fShared, shared, () => {

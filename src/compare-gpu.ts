@@ -259,7 +259,7 @@ export const createGpuEngine = async(
       MAX_SPHERES,
       kit instanceof GlKit ? kit.maxParticles : maxParticles(kit.device));
   const backendName = gl ? 'WebGL2' : 'GPU';
-  const {w, h} = clothGrid(1200, 4 / 3, maxPoints);
+  const {w, h} = clothGrid(600, 4 / 3, maxPoints);
   const pinnedColor = '#ffffff';
   const shared: Shared = {
     kit,
