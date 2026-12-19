@@ -48,7 +48,6 @@ controls.mouseButtons = {
   MIDDLE: THREE.MOUSE.DOLLY,
   RIGHT: THREE.MOUSE.ROTATE
 };
-
 controls.touches = {
   ONE: THREE.TOUCH.ROTATE,
 
